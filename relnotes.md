@@ -7,6 +7,15 @@ channel), and a CLI `lambdaroyal.memory.maintenance.cli`. See doc/maintenance.md
 
 RocksDB channel: `ensure-open!`, `reset-collection!`, `bulk-put!` (batched, for migrations), `read-record` (for probes).
 
+Write health of the RocksDB channel (eviction stays asynchronous, memory the source of truth): a write the database refuses
+is recorded (`write-error`: since, count, collections, last message), `alive?` is false until `clear-write-error!`, and
+the optional `:on-write-error` callback of `create` hears of it at once. `write-health` (background errors, write stop,
+throttling), `probe-write!` (synchronous probe write), `reopen!` (leaves RocksDB's read-only state after e.g. a full disk).
+
+Write guard of the tx layer: `lambdaroyal.memory.core.tx/write-guard`, a fn [coll-name] -> nil or a message. `insert`,
+`insert-bulk`, `alter-document` and `delete` throw `ex-info {:write-guard true}` before anything changes while it refuses;
+`insert-raw` (read-in) is not affected. For applications that go read-only while the persistence layer can not write.
+
 # ver 0.9.15 - 2017-10-04
 
 Auto-compaction for CouchDB evictor. Just call _lambdaroyal.memory.eviction.couchdb/schedule-compaction_ with parameters _eviction-channel and _context_, this starts the eviction right away and recurs this everyday midnight

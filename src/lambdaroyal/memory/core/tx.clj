@@ -451,6 +451,23 @@
   [^clojure.lang.PersistentVector user-scope-tuple]
   (-> user-scope-tuple first))
 
+;; --------------------------------------------------------------------
+;; WRITE GUARD - refuse writes while the persistence cannot take them
+;; --------------------------------------------------------------------
+
+(defonce ^{:doc "nil, or a fn [coll-name] -> nil (write allowed) or a message (write refused). Checked by insert, insert-bulk,
+  alter-document and delete BEFORE anything changes - a refused write throws ex-info {:write-guard true ...} and leaves
+  memory untouched (the transaction aborts). Not checked by insert-raw: the read-in always works.
+  Set it e.g. while the persistence layer cannot write, so that memory and disk do not drift apart."}
+  write-guard (atom nil))
+
+(defn check-write-guard!
+  "throws iff the write guard refuses writes to collection [coll-name]"
+  [coll-name]
+  (when-let [guard @write-guard]
+    (when-let [msg (guard coll-name)]
+      (throw (ex-info (str msg) {:write-guard true :coll coll-name})))))
+
 (defn- insert' ^clojure.lang.PersistentVector [tx ^clojure.lang.Keyword coll-name key ^clojure.lang.PersistentArrayMap value]
   "inserts a document [value] by key [key] into collection with name [coll-name] using the transaction [tx]. the transaction can be created from context using (create-tx [context])"
   {:pre [(contains? (-> tx :context deref) coll-name)]}
@@ -467,6 +484,7 @@
         (user-scope-tuple' coll-tuple)))))
 
 (defn ^clojure.lang.PersistentVector insert "inserts a document [value] by key [key] into collection with name [coll-name] using the transaction [tx]. the transaction can be created from context using (create-tx [context])" [tx ^clojure.lang.Keyword coll-name key ^clojure.lang.PersistentArrayMap value]
+  (check-write-guard! coll-name)
   (insert' tx coll-name key (decorate-with-gtid (dissoc value :vlicCalculated))))
 
 (defn insert-raw "ONLY FOR INTERNAL PURPOSE" [tx coll-name key value]
@@ -520,6 +538,7 @@
    indexes in a single pass at the end for better performance."
   [tx ^clojure.lang.Keyword coll-name entries]
   {:pre [(contains? (-> tx :context deref) coll-name)]}
+  (check-write-guard! coll-name)
   (binding [*bulk-mode* true
             *bulk-index-entries* (volatile! {})]
     (let [count' (atom 0)]
@@ -553,6 +572,7 @@
   "alters a document given by [user-scope-tuple] within the collection denoted by [coll-name] by applying the function [fn] with the parameters [args] to it. An user-scope-tuple can be obtained using find-first, find and select. returns the new user value"
   [tx ^clojure.lang.Keyword coll-name ^clojure.lang.PersistentVector user-scope-tuple fn & args]
   {:pre [(contains? (-> tx :context deref) coll-name)]}
+  (check-write-guard! coll-name)
   (let [ctx (-> tx :context deref)
         coll (get ctx coll-name)
         coll-tuple (find-first coll (first user-scope-tuple))
@@ -593,6 +613,7 @@
   "deletes a document by key [key] from collection with name [coll-name] using the transaction [tx]. the transaction can be created from context using (create-tx [context]. returns number of removed items."
   [tx ^clojure.lang.Keyword coll-name key]
   {:pre [(contains? (-> tx :context deref) coll-name)]}
+  (check-write-guard! coll-name)
   (let [ctx (-> tx :context deref)
         coll (get ctx coll-name)
         data (:data coll)]
