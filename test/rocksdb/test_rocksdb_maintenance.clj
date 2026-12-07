@@ -258,3 +258,23 @@
             (select-first tx :type 1) => truthy)
           (finally
             (rocksdb/stop-context! ctx)))))))
+
+;; ---------- bulk access of the channel (migrations, probes) ----------
+
+(facts "bulk-put!, reset-collection!, read-record on a channel that is not started"
+  (with-temp-db
+    (fn [db-path]
+      (let [ch (rocksdb/create :db-path db-path)]
+        (try
+          (fact "bulk-put! writes in batches, strips internal keys"
+            (rocksdb/bulk-put! ch :order (map (fn [i] [i {:i i :_rev "x" :vlicCalculated 1}]) (range 2500)) {:batch-size 1000}) => 2500
+            (rocksdb/read-record ch :order 7) => {:i 7})
+          (rocksdb/reset-collection! ch :order)
+          (fact "reset-collection! empties the collection"
+            (rocksdb/read-record ch :order 7) => nil)
+          (rocksdb/bulk-put! ch :order [[1 {:a 1}]])
+          (finally (.stop ch))))
+      (let [db (maint/open-db db-path)]
+        (try
+          (fact "visible to a later reader" (maint/get-record db :order 1) => {:a 1})
+          (finally (maint/close-db db)))))))

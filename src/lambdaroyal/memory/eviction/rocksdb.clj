@@ -234,3 +234,56 @@ data and to backup all transactions to. The database directory is configurable v
    their pending writes are lost: use stop-context! or stop-evictors! instead."
   [evictor-proxy]
   (stop-evictors! [evictor-proxy]))
+
+;; ---- Bulk access for migrations and probes (independent of the started state) ----
+
+(defn ensure-open!
+  "opens the channel's database if it is not open yet (as start does). Returns the channel."
+  [channel]
+  (when-not @(.db channel)
+    (locking (.db channel)
+      (when-not @(.db channel)
+        (let [{:keys [db cf-map]} (open-rocksdb (.db-path channel))]
+          (reset! (.db channel) db)
+          (swap! (.column-families channel) merge cf-map)))))
+  channel)
+
+(defn reset-collection!
+  "removes all persisted records of collection [coll-name] (drops and recreates its column family)"
+  [channel coll-name]
+  (ensure-open! channel)
+  (locking (.column-families channel)
+    (let [cf-name (coll-name-str coll-name)]
+      (when-let [^ColumnFamilyHandle cf-handle (get @(.column-families channel) cf-name)]
+        (.dropColumnFamily ^RocksDB @(.db channel) cf-handle)
+        (.close cf-handle)
+        (swap! (.column-families channel) dissoc cf-name))))
+  (ensure-cf! channel coll-name)
+  nil)
+
+(defn bulk-put!
+  "persists the [key value] pairs [docs] to collection [coll-name] in atomic batches of [batch-size] (default 1000), with
+  the same serialization as insert. Throws on failure. Returns the number of records written."
+  [channel coll-name docs & [{:keys [batch-size] :or {batch-size 1000}}]]
+  (ensure-open! channel)
+  (let [cf-handle (ensure-cf! channel coll-name)
+        ^RocksDB db @(.db channel)]
+    (reduce
+     (fn [n chunk]
+       (with-open [batch (org.rocksdb.WriteBatch.)
+                   opts (org.rocksdb.WriteOptions.)]
+         (doseq [[k v] chunk]
+           (.put batch ^ColumnFamilyHandle cf-handle ^bytes (key->bytes k)
+                 ^bytes (value->bytes (strip-internal-keys (dissoc v :vlicCalculated)))))
+         (.write db opts batch))
+       (+ n (count chunk)))
+     0
+     (partition-all batch-size docs))))
+
+(defn read-record
+  "the persisted value of record [unique-key] of [coll-name] as read from disk, nil if absent - e.g. for heartbeat probes"
+  [channel coll-name unique-key]
+  (when-let [^RocksDB db @(.db channel)]
+    (when-let [cf-handle (get @(.column-families channel) (coll-name-str coll-name))]
+      (when-let [v (.get db ^ColumnFamilyHandle cf-handle ^bytes (key->bytes unique-key))]
+        (bytes->value v)))))

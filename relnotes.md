@@ -1,3 +1,12 @@
+# ver 1.6.0-SNAPSHOT - 2026-12-07
+
+Maintenance of the persisted data without starting a context, for when the read-in fails (constraint violation on a
+broken record): `lambdaroyal.memory.maintenance` (store protocol, create/put/set/unset/delete, orphans, journal, undo),
+stores for CouchDB (`maintenance.couchdb`) and RocksDB (`maintenance.rocksdb`, incl. `rocksdb-store-of` a running
+channel), and a CLI `lambdaroyal.memory.maintenance.cli`. See doc/maintenance.md.
+
+RocksDB channel: `ensure-open!`, `reset-collection!`, `bulk-put!` (batched, for migrations), `read-record` (for probes).
+
 # ver 0.9.15 - 2017-10-04
 
 Auto-compaction for CouchDB evictor. Just call _lambdaroyal.memory.eviction.couchdb/schedule-compaction_ with parameters _eviction-channel and _context_, this starts the eviction right away and recurs this everyday midnight
