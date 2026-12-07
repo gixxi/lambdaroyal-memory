@@ -21,7 +21,8 @@ write counts as lost; deleting a document that was never persisted is no longer 
 
 Write guard of the tx layer: `lambdaroyal.memory.core.tx/write-guard`, a fn [coll-name] -> nil or a message. `insert`,
 `insert-bulk`, `alter-document` and `delete` throw `ex-info {:write-guard true}` before anything changes while it refuses;
-`insert-raw` (read-in) is not affected. For applications that go read-only while the persistence layer can not write.
+`insert-raw` (read-in) is not affected. The guard may return `{:message .. :data {..}}`; `:data` is merged into the ex-data (e.g. an
+application's HTTP code). For applications that go read-only while the persistence layer can not write.
 
 # ver 0.9.15 - 2017-10-04
 

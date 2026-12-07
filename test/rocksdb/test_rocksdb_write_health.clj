@@ -59,5 +59,9 @@
       (fact "the ex-data marks it" (try (dosync (tx/insert tx :order 2 {})) (catch clojure.lang.ExceptionInfo e (ex-data e))) => {:write-guard true :coll :order})
       (fact "memory untouched" (map first (tx/select tx :order)) => [1] (:a (last (tx/select-first tx :order 1))) => 1)
       (fact "insert-raw (read-in) still works" (dosync (tx/insert-raw tx :order 5 {:a 5})) => truthy)
+      (reset! tx/write-guard (fn [_] {:message "READ-ONLY" :data {:code 503}}))
+      (fact "a map from the guard: message, and its data merged into the ex-data"
+            (try (dosync (tx/insert tx :order 2 {})) (catch clojure.lang.ExceptionInfo e [(.getMessage e) (ex-data e)]))
+            => ["READ-ONLY" {:code 503 :write-guard true :coll :order}])
       (finally (reset! tx/write-guard nil))))
   (fact "without guard everything writes" @tx/write-guard => nil))

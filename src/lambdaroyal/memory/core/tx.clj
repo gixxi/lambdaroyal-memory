@@ -455,7 +455,8 @@
 ;; WRITE GUARD - refuse writes while the persistence cannot take them
 ;; --------------------------------------------------------------------
 
-(defonce ^{:doc "nil, or a fn [coll-name] -> nil (write allowed) or a message (write refused). Checked by insert, insert-bulk,
+(defonce ^{:doc "nil, or a fn [coll-name] -> nil (write allowed), or a message or {:message str :data map} (write refused; :data
+  is merged into the ex-data, e.g. an application's error code). Checked by insert, insert-bulk,
   alter-document and delete BEFORE anything changes - a refused write throws ex-info {:write-guard true ...} and leaves
   memory untouched (the transaction aborts). Not checked by insert-raw: the read-in always works.
   Set it e.g. while the persistence layer cannot write, so that memory and disk do not drift apart."}
@@ -465,8 +466,10 @@
   "throws iff the write guard refuses writes to collection [coll-name]"
   [coll-name]
   (when-let [guard @write-guard]
-    (when-let [msg (guard coll-name)]
-      (throw (ex-info (str msg) {:write-guard true :coll coll-name})))))
+    (when-let [r (guard coll-name)]
+      (if (map? r)
+        (throw (ex-info (str (:message r)) (merge (:data r) {:write-guard true :coll coll-name})))
+        (throw (ex-info (str r) {:write-guard true :coll coll-name}))))))
 
 (defn- insert' ^clojure.lang.PersistentVector [tx ^clojure.lang.Keyword coll-name key ^clojure.lang.PersistentArrayMap value]
   "inserts a document [value] by key [key] into collection with name [coll-name] using the transaction [tx]. the transaction can be created from context using (create-tx [context])"
