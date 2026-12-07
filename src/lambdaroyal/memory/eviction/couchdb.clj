@@ -50,12 +50,12 @@ is supposed to run on http://localhost:5984 or as per JVM System Parameter -Dcou
   (utils/url (utils/url url) db-name))
 
 (defn get-database-url-by-channel [channel coll-name]
-  (let [db-name (if (keyword? coll-name) (name coll-name) name)
+  (let [db-name (if (keyword? coll-name) (name coll-name) (str coll-name))
         db-name (if (.prefix channel) (str (.prefix channel) "_" db-name) db-name)]
     (get-database-url (.url channel) db-name)))
 
 (defn- get-database [channel coll-name]
-  (let [db-name (if (keyword? coll-name) (name coll-name) name)
+  (let [db-name (if (keyword? coll-name) (name coll-name) (str coll-name))
         db-name (if (.prefix channel) (str (.prefix channel) "_" db-name) db-name)]
     (clutch/get-database (get-database-url (.url channel) db-name))))
 
@@ -93,13 +93,14 @@ is supposed to run on http://localhost:5984 or as per JVM System Parameter -Dcou
                           (log-result flush-idx' false "PUT" coll-name unique-key (:_rev doc))
                           (throw e)))))))]
       (try
-        (loop [doc doc]
+        (loop [doc doc retries 0]
           (if-not (put doc)
-            (let [existing (clutch/get-document (get-database channel coll-name) (str unique-key))
-                  doc (assoc doc :_rev (:_rev existing))]
-              (do
-                (log/warn (format "update conflict on %s. try again." doc))
-                (recur doc)))))
+            (if (>= retries 10)
+              (log/fatal (format "giving up on put-document after %d retries for %s" retries unique-key))
+              (let [existing (clutch/get-document (get-database channel coll-name) (str unique-key))
+                    doc (assoc doc :_rev (:_rev existing))]
+                (log/warn (format "update conflict on %s. try again (retry %d)." doc (inc retries)))
+                (recur doc (inc retries))))))
         (catch Exception e
           (log/fatal (format "failed to put document %s to couchdb. " doc) e))))))
 
@@ -125,7 +126,7 @@ is supposed to run on http://localhost:5984 or as per JVM System Parameter -Dcou
         (if-not (delete existing)
           (recur (clutch/delete-document (get-database channel coll-name) existing))))
       (catch Exception e
-        (log/fatal (format "failed to delete document collection: %s id: %s from couchdb. " coll-name unique-key))))))
+        (log/fatal (format "failed to delete document collection: %s id: %s from couchdb. " coll-name unique-key) e)))))
 
 (defn- delete-coll
   "deletes a document db from the couchdb"
@@ -135,7 +136,7 @@ is supposed to run on http://localhost:5984 or as per JVM System Parameter -Dcou
       (clutch/delete-database
        (get-database channel coll-name)))
     (catch Exception e
-      (log/fatal (format "failed to delete db %s from couchdb. " coll-name)))))
+      (log/fatal (format "failed to delete db %s from couchdb. " coll-name) e))))
 
 (defrecord CouchEvictionChannel [url prefix revs ^clojure.lang.Atom started]
   evict/EvictionChannel

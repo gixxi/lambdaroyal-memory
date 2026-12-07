@@ -95,7 +95,7 @@
   "assumes ref to be a vector reference"
   [ref data]
   (dosync
-   (commute ref concat data)))
+   (commute ref into data)))
 
 (defn set-aggregator
   "assumes that data to be aggregated in are collection tupels where the document (second element) contains a key :coll denoting the collection the tuple belongs to. yields a set of collection tuples. assumes the ref to be a set"
@@ -118,9 +118,8 @@
 (defn sorted-set-aggregator
   "assumes that data to be aggregated in are collection tupels where the document (second element) contains a key :coll denoting the collection the tuple belongs to and all the keys (first element) are comparable with each other yields a set of collection tuples. assumes that ref denotes a sorted-set-by. the keys of the map are (collection tuple-key)"
   [ref data]
-  (doseq [x data]
-    (dosync
-     (commute ref assoc (list (-> data second :coll) (-> data first)) data))))
+  (dosync
+   (apply commute ref conj data)))
 
 (defn combined-search'
   "derives from lambdaroyal.memory.abstraction.search/combined-search - 
@@ -419,8 +418,7 @@
   ([tx coll-name start-test start-key stop-test stop-key]
    (let [meta {:coll-name coll-name}]
      (with-meta (fn [& opts]
-                  (with-meta (tx/select tx coll-name start-test start-key stop-test stop-key))
-                  meta) meta))))
+                  (with-meta (tx/select tx coll-name start-test start-key stop-test stop-key) meta)) meta))))
 
 (defn filter-index
   "higher order function that returns a function that returns a sequence of all tupels that are resolved using a index lookup using the attribute seq [attr] and the comparator [start-test] as well as the attribute value sequence [start-key]. The second version 'lambdas' the index search for a range additionally taking [stop-test] and [stop-key] into account"

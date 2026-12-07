@@ -23,7 +23,7 @@
   EvictionChannel
   (start [this ctx colls] (.start (.eviction-channel this) ctx colls))
   (started? [this] (.started? (.eviction-channel this)))
-  (stop [this] (swap! (.stopped this) not))
+  (stop [this] (reset! (.stopped this) true))
   (stopped? [this] (true? @(.stopped this)))
   (insert [this coll-name unique-key user-value]
     (if (-> this .eviction-channel .started?)
@@ -35,8 +35,11 @@
     (if (-> this .eviction-channel .started?)
       (.add (.queue this) [:delete eviction-channel coll-name unique-key old-user-value])))
   (delete-coll [this coll-name]
+    ;; enqueue rather than call directly, so that pending inserts/updates for
+    ;; this collection are evicted BEFORE the collection is dropped and do not
+    ;; resurrect it afterwards
     (if (-> this .eviction-channel .started?)
-      (.delete-coll (-> this .eviction-channel) coll-name))))
+      (.add (.queue this) [:delete-coll eviction-channel coll-name]))))
 
 (defn- log-verbose [fn coll key]
   (if (-> verbose' deref true?) 
@@ -69,8 +72,11 @@
                             (.update channel coll key old new))
                           (= :delete fn)
                           (let [[channel coll key old-user-value] args]
-                            (.delete channel coll key old-user-value)))))
-                (catch Exception e (log/fatal "failed to dispatch " i " to evitor channel" e)))
+                            (.delete channel coll key old-user-value))
+                          (= :delete-coll fn)
+                          (let [[channel coll] args]
+                            (.delete-coll channel coll)))))
+                (catch Throwable e (log/fatal "failed to dispatch " i " to evitor channel" e)))
               (Thread/sleep (or delay 100)))))]
     (assoc proxy :consumer consumer)))
 

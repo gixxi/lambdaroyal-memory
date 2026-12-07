@@ -228,20 +228,20 @@
   (find [this start-test start-key stop-test stop-key]
     (let [this (.this this)
           data (-> this :data deref)
-          primary-key-is-string (if-let [first-record (-> data first)]
+          primary-key-is-string (if-let [first-record (first data)]
                                   (-> first-record first string?)
                                   false)
           start-key (create-unique-key-for-comp start-test start-key primary-key-is-string)
           stop-key (create-unique-key-for-comp stop-test stop-key primary-key-is-string)]
-      (map last (subseq (-> this :data deref) start-test start-key stop-test stop-key))))
+      (map last (subseq data start-test start-key stop-test stop-key))))
   (find-without-stop [this start-test start-key]
     (let [this (.this this)
           data (-> this :data deref)
-          primary-key-is-string (if-let [first-record (-> data first)]
+          primary-key-is-string (if-let [first-record (first data)]
                                   (-> first-record first string?)
                                   false)
           start-key (create-unique-key-for-comp start-test start-key primary-key-is-string)]
-      (map last (subseq (-> this :data deref) start-test start-key))))
+      (map last (subseq data start-test start-key))))
   (applicable? [this key]
     (and
      (sequential? key)
@@ -260,21 +260,20 @@
   (rfind [this start-test start-key stop-test stop-key]
     (let [this (.this this)
           data (-> this :data deref)
-          primary-key-is-string (if-let [first-record (-> data first)]
+          primary-key-is-string (if-let [first-record (first data)]
                                   (-> first-record first string?)
                                   false)
           start-key (create-unique-key-for-comp start-test start-key primary-key-is-string)
-          stop-key (create-unique-key-for-comp stop-test stop-key primary-key-is-string)
-          data (-> this :data deref)]
-      (map last (rsubseq (-> this :data deref) start-test start-key stop-test stop-key))))
+          stop-key (create-unique-key-for-comp stop-test stop-key primary-key-is-string)]
+      (map last (rsubseq data start-test start-key stop-test stop-key))))
   (rfind-without-stop [this start-test start-key]
     (let [this (.this this)
           data (-> this :data deref)
-          primary-key-is-string (if-let [first-record (-> data first)]
+          primary-key-is-string (if-let [first-record (first data)]
                                   (-> first-record first string?)
                                   false)
           start-key (create-unique-key-for-comp start-test start-key primary-key-is-string)]
-      (map last (rsubseq (-> this :data deref) start-test start-key))))
+      (map last (rsubseq data start-test start-key))))
 
 
   Constraint
@@ -392,7 +391,7 @@
           match (first (take-while
                         #(= key (-> % last deref referencing-key))
                         (select-from-coll (get ctx referencing-coll) [referencing-key] >= [key])))]
-      (if (and match (= (-> match meta :unique-key)))
+      (if match
         (throw (create-constraint-exception coll key (format "referenced integrity constraint violated. a document with key %s within collection %s references this document" referencing-coll referencing-key))))))
   (postcommit [this ctx coll application coll-tuple] nil))
 
@@ -488,6 +487,15 @@
             (let [index-name (.name constraint)
                   index-entries (get entries index-name)]
               (when (seq index-entries)
+                ;; Validate unique constraints before building index (#3)
+                (when (.unique constraint)
+                  (let [seen (java.util.HashSet.)]
+                    (doseq [[unique-key _] index-entries]
+                      (let [attr-key (first unique-key)]
+                        (when-not (.add seen attr-key)
+                          (throw (create-constraint-exception
+                                  coll unique-key
+                                  (format "unique index constraint violated on index %s during bulk flush" (.attributes constraint)))))))))
                 ;; Build sorted-map in one operation using into
                 (let [idx-data (-> constraint .this :data)]
                   (alter idx-data into index-entries))))))))))
@@ -553,12 +561,12 @@
         old-user-value (last user-scope-tuple)
         constraints (map last (-> coll :constraints deref))
         idxs (filter
-              #(satisfies? Index %) constraints)
+              #(instance? AttributeIndex %) constraints)
         constraints (filter
                      #(contains? (.application %) :update)
                      (filter
                       #(or
-                        (not (satisfies? Index %))
+                        (not (instance? AttributeIndex %))
                         (instance? ReferrerIntegrityConstraint %)) constraints))
 
 
@@ -589,14 +597,16 @@
         coll (get ctx coll-name)
         data (:data coll)]
     (if-let [x (get @data key)]
-      (do
+      (let [old-val @x]
         (decorate-coll-with-gtid coll (get-gtid))
-        (process-constraints :delete precommit ctx coll key @x)
+        (process-constraints :delete precommit ctx coll key old-val)
         (alter data dissoc key)
         (process-constraints :delete postcommit ctx coll x)
         (alter-meta! x assoc :deleted true)
-        ;;set again to notify eviction watches
-        (ref-set x @x)
+        ;; set again to notify the eviction watch. STM watches fire only after
+        ;; a successful commit, so a retried or rolled-back transaction never
+        ;; evicts the delete. Do NOT call the evictor directly from here.
+        (ref-set x old-val)
         1) 0)))
 
 (defn coll-empty?
@@ -717,10 +727,11 @@
       (if (empty? todo)
         done
         ;;else
-        (let [_ (if @tree-verbose (println "[tree-referencees]" :depth depth :coll-name coll-name :id (if user-scope-tuple (first user-scope-tuple))))
+        (let [next (first todo)
+              [next-coll-name _] next
+              _ (if @tree-verbose (println "[tree-referencees]" :depth depth :coll-name next-coll-name :id (if user-scope-tuple (first user-scope-tuple))))
               ctx (-> tx :context deref)
-              coll (get ctx coll-name)
-              next (first todo)
+              coll (get ctx next-coll-name)
               constraints (map last (-> coll :constraints deref))
               idxs (filter
                     #(satisfies? Index %) constraints)

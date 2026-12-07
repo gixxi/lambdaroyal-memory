@@ -19,7 +19,11 @@
                   :exclusions [javax.mail/mail
                                javax.jms/jms
                                com.sun.jdmk/jmxtools
-                               com.sun.jmx/jmxri]]]
+                               com.sun.jmx/jmxri]]
+                 ;; RocksDB embedded persistence
+                 [org.rocksdb/rocksdbjni "9.9.3"]
+                 ;; Fast binary serialization for RocksDB values
+                 [com.taoensso/nippy "3.4.2"]]
   :test-paths ["test" "test-java"]
   :profiles {:dev {:dependencies [[midje "1.9.4"]]
                    :plugins [[lein-midje "3.2.1"]]}}

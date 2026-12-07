@@ -1,7 +1,8 @@
 (ns lambdaroyal.memory.core.context
   (:require [lambdaroyal.memory.core.tx :refer :all]
             [lambdaroyal.memory.eviction.core :refer [create-proxy]]
-            [clojure.spec.alpha :as spec])
+            [clojure.spec.alpha :as spec]
+            [clojure.set :as set])
   (:import [lambdaroyal.memory.core.tx ReferrerIntegrityConstraint ReferencedIntegrityConstraint AttributeIndex])
   (:refer-clojure :exclude [find])
   (:gen-class))
@@ -62,14 +63,14 @@
 (defn remove-attr-index
   "removes all referential integrity constraints from the context [ctx] that refer the target collection [target] from the source collection [source]. The [foreign-key] within the source collection all the respective RICs need to match"
   [ctx coll attributes]
+  (dosync
    (let [ctx @ctx
-         source-coll (get ctx coll)] 
-     (dosync
-      ;;delete index backing the ric
-      (doseq [constraint (filter #(= (.attributes %) attributes)
-                                 (filter
-                                  #(instance? AttributeIndex %) (map last (-> source-coll :constraints deref))))]
-        (commute (:constraints source-coll) dissoc (.name constraint))))))
+         source-coll (get ctx coll)]
+     ;;delete index backing the ric
+     (doseq [constraint (filter #(= (.attributes %) attributes)
+                                (filter
+                                 #(instance? AttributeIndex %) (map last (-> source-coll :constraints deref))))]
+       (commute (:constraints source-coll) dissoc (.name constraint))))))
 
 (defn add-ric 
   "add a referential integrity constraint dynamically to a context [ctx]"
@@ -93,29 +94,29 @@
 (defn remove-ric
   "removes all referential integrity constraints from the context [ctx] that refer the target collection [target] from the source collection [source]. The [foreign-key] within the source collection all the respective RICs need to match"
   [ctx source target foreign-key]
+  (dosync
    (let [ctx @ctx
          source-coll (get ctx source)
-         target-coll (get ctx target)] 
-     (dosync
-      ;;delete forward references
-      (doseq [constraint (filter #(and 
-                          (= (.foreign-coll %) target)
-                          (= (.foreign-key %) foreign-key))
-                                 (filter
-                                  #(instance? ReferrerIntegrityConstraint %) (map last (-> source-coll :constraints deref))))]
-        (commute (:constraints source-coll) dissoc (.name constraint)))
-      ;;delete backward reference
-      (doseq [constraint (filter #(and 
-                          (= (.referencing-coll %) source)
-                          (= (.referencing-key %) foreign-key))
-                                 (filter
-                                  #(instance? ReferencedIntegrityConstraint %) (map last (-> target-coll :constraints deref))))]
-        (commute (:constraints target-coll) dissoc (.name constraint)))
-      ;;delete index backing the ric
-      (doseq [constraint (filter #(= (.attributes %) [foreign-key])
-                                 (filter
-                                  #(instance? AttributeIndex %) (map last (-> source-coll :constraints deref))))]
-        (commute (:constraints source-coll) dissoc (.name constraint))))))
+         target-coll (get ctx target)]
+     ;;delete forward references
+     (doseq [constraint (filter #(and
+                         (= (.foreign-coll %) target)
+                         (= (.foreign-key %) foreign-key))
+                                (filter
+                                 #(instance? ReferrerIntegrityConstraint %) (map last (-> source-coll :constraints deref))))]
+       (commute (:constraints source-coll) dissoc (.name constraint)))
+     ;;delete backward reference
+     (doseq [constraint (filter #(and
+                         (= (.referencing-coll %) source)
+                         (= (.referencing-key %) foreign-key))
+                                (filter
+                                 #(instance? ReferencedIntegrityConstraint %) (map last (-> target-coll :constraints deref))))]
+       (commute (:constraints target-coll) dissoc (.name constraint)))
+     ;;delete index backing the ric
+     (doseq [constraint (filter #(= (.attributes %) [foreign-key])
+                                (filter
+                                 #(instance? AttributeIndex %) (map last (-> source-coll :constraints deref))))]
+       (commute (:constraints source-coll) dissoc (.name constraint))))))
 
 (defn referential-integrity-constraint-factory [meta-model]
   (persistent!
@@ -301,7 +302,7 @@
   (let [xs (set (map first (filter #(-> % last empty?) dependency-model)))]
     [(sort (into [] xs)) (sort-by first (map
                                                  (fn [[k v]]
-                                                   (list k (clojure.set/difference v xs)))
+                                                   (list k (set/difference v xs)))
                                                  (remove (fn [[k _]] (contains? xs k)) dependency-model)))]))
 
 (defn dependency-model-ordered [colls]
