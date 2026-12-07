@@ -46,19 +46,23 @@
     (log/info :fn fn :coll coll :key key)))
 
 (defn create-proxy [eviction-channel delay]
-  (let [proxy
-        (EvictionChannelProxy. 
-         (java.util.concurrent.ConcurrentLinkedQueue.) 
-         ;; at least 100 ms pause whenever the queue gets empty
-         (or delay 100) 
-         (atom false) 
-         eviction-channel)
+  (let [;; 1 while the consumer dispatches a change it already took from the queue (see in-flight)
+        busy (java.util.concurrent.atomic.AtomicInteger. 0)
+        proxy
+        (assoc
+         (EvictionChannelProxy. 
+          (java.util.concurrent.ConcurrentLinkedQueue.) 
+          ;; at least 100 ms pause whenever the queue gets empty
+          (or delay 100) 
+          (atom false) 
+          eviction-channel)
+         :busy busy)
         consumer
         (future
           (while (or 
                   (-> proxy stopped? not)
                   (not (.isEmpty (.queue proxy))))
-            (if-let [i (.poll (.queue proxy))]
+            (if-let [i (do (.set busy 1) (or (.poll (.queue proxy)) (.set busy 0)))]
               (try
                 (let [[fn & args] i]
                   (do
@@ -76,9 +80,16 @@
                           (= :delete-coll fn)
                           (let [[channel coll] args]
                             (.delete-coll channel coll)))))
-                (catch Throwable e (log/fatal "failed to dispatch " i " to evitor channel" e)))
+                (catch Throwable e (log/fatal "failed to dispatch " i " to evitor channel" e))
+                (finally (.set busy 0)))
               (Thread/sleep (or delay 100)))))]
     (assoc proxy :consumer consumer)))
+
+(defn pending
+  "changes of the proxy not yet done by the eviction channel: the queued ones plus the one being dispatched (an empty queue
+  does not mean done - the consumer may still wait for the persistence on the last change it took)"
+  [proxy]
+  (+ (.size ^java.util.Queue (:queue proxy)) (if-let [^java.util.concurrent.atomic.AtomicInteger b (:busy proxy)] (.get b) 0)))
 
 (defrecord SysoutEvictionChannel [this started]
   EvictionChannel
@@ -96,3 +107,32 @@
 
 (defn create-SysoutEvictionChannel []
   (SysoutEvictionChannel. (atom false) (atom true)))
+
+;; ---- write errors (asynchronous eviction: a write the persistence refuses is recorded, not only logged) ----
+
+(defn record-write-error!
+  "records a write the persistence of [channel] refused - the channel carries an atom :write-error and optionally a callback
+  :on-write-error [write-error]. write-error: {:since :last :count :colls #{coll-name-str} :message}"
+  [channel op coll-name unique-key ^Throwable e]
+  (let [now (System/currentTimeMillis)
+        coll (if (keyword? coll-name) (name coll-name) (str coll-name))
+        msg (or (some-> e .getMessage) (str (class e)))
+        err (swap! (:write-error channel)
+                   (fn [prev] {:since (or (:since prev) now) :last now :count (inc (or (:count prev) 0))
+                               :colls (conj (or (:colls prev) #{}) coll)
+                               :message (format "%s %s/%s failed: %s" (name op) coll unique-key msg)}))]
+    (log/fatal (format "PERSISTENCE WRITE FAILED - %s/%s (%s) - %s writes not persisted since %s"
+                       coll unique-key (name op) (:count err) (java.util.Date. (long (:since err)))) e)
+    (when-let [f (:on-write-error channel)]
+      (try (f err) (catch Throwable t (log/error t "on-write-error callback failed"))))
+    err))
+
+(defn write-error
+  "nil, or the writes the persistence of [channel] refused since the last clear-write-error!: {:since :last :count :colls :message}"
+  [channel]
+  (some-> (:write-error channel) deref))
+
+(defn clear-write-error!
+  "forgets the refused writes - call it once the affected collections (:colls) were re-synchronized from memory"
+  [channel]
+  (some-> (:write-error channel) (reset! nil)))

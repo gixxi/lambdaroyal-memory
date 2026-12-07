@@ -106,18 +106,6 @@ data and to backup all transactions to. The database directory is configurable v
 ;; Eviction is asynchronous, memory is the source of truth. A write the database refuses can not be retried in a
 ;; meaningful order here - it is recorded instead (write-error): {:since :last :count :colls #{..} :message ..}, cleared by
 ;; clear-write-error! once the application re-synchronized the affected collections from memory (see resync below).
-(defn- record-write-error! [channel op coll-name unique-key ^Throwable e]
-  (let [now (System/currentTimeMillis)
-        msg (or (.getMessage e) (str (class e)))
-        err (swap! (:write-error channel)
-                   (fn [prev] {:since (or (:since prev) now) :last now :count (inc (or (:count prev) 0))
-                               :colls (conj (or (:colls prev) #{}) (coll-name-str coll-name))
-                               :message (format "%s %s/%s failed: %s" (name op) (coll-name-str coll-name) unique-key msg)}))]
-    (log/fatal (format "ROCKSDB WRITE FAILED - %s/%s (%s) - %s writes not persisted since %s"
-                       (coll-name-str coll-name) unique-key (name op) (:count err) (java.util.Date. (long (:since err)))) e)
-    (when-let [f (:on-write-error channel)]
-      (try (f err) (catch Throwable t (log/error t "on-write-error callback failed"))))))
-
 (defrecord RocksEvictionChannel [db-path db column-families ^clojure.lang.Atom started ^clojure.lang.Atom stopped
                                  ^clojure.lang.Atom write-error on-write-error]
   evict/EvictionChannel
@@ -178,7 +166,7 @@ data and to backup all transactions to. The database directory is configurable v
           (.put ^RocksDB @(.db this) cf-handle
                 (key->bytes unique-key) (value->bytes cleaned)))
         (catch Exception e
-          (record-write-error! this :insert coll-name unique-key e)))))
+          (evict/record-write-error! this :insert coll-name unique-key e)))))
 
   (update [this coll-name unique-key old-user-value new-user-value]
     (when (and @(.started this) (not @read-only))
@@ -188,7 +176,7 @@ data and to backup all transactions to. The database directory is configurable v
           (.put ^RocksDB @(.db this) cf-handle
                 (key->bytes unique-key) (value->bytes cleaned)))
         (catch Exception e
-          (record-write-error! this :update coll-name unique-key e)))))
+          (evict/record-write-error! this :update coll-name unique-key e)))))
 
   (delete [this coll-name unique-key old-user-value]
     (when (and @(.started this) (not @read-only))
@@ -196,7 +184,7 @@ data and to backup all transactions to. The database directory is configurable v
         (let [cf-handle (ensure-cf! this coll-name)]
           (.delete ^RocksDB @(.db this) cf-handle (key->bytes unique-key)))
         (catch Exception e
-          (record-write-error! this :delete coll-name unique-key e)))))
+          (evict/record-write-error! this :delete coll-name unique-key e)))))
 
   (delete-coll [this coll-name]
     (when (and @(.started this) (not @read-only))
@@ -207,7 +195,7 @@ data and to backup all transactions to. The database directory is configurable v
             (.close cf-handle)
             (swap! (.column-families this) dissoc cf-name)))
         (catch Exception e
-          (record-write-error! this :delete-coll coll-name "*" e)))))
+          (evict/record-write-error! this :delete-coll coll-name "*" e)))))
 
   evict/EvictionChannelHeartbeat
   ;; not alive while a write failed and the collections were not re-synchronized yet
@@ -309,15 +297,9 @@ data and to backup all transactions to. The database directory is configurable v
 
 ;; ---- Write health (for heartbeats / circuit breakers) ----
 
-(defn write-error
-  "nil, or the writes the database refused since the last clear-write-error!: {:since :last :count :colls :message}"
-  [channel]
-  @(:write-error channel))
+(defn write-error "see lambdaroyal.memory.eviction.core/write-error" [channel] (evict/write-error channel))
 
-(defn clear-write-error!
-  "forgets the refused writes - call it once the affected collections (:colls) were re-synchronized from memory"
-  [channel]
-  (reset! (:write-error channel) nil))
+(defn clear-write-error! "see lambdaroyal.memory.eviction.core/clear-write-error!" [channel] (evict/clear-write-error! channel))
 
 (defn write-health
   "cheap RocksDB properties of the open database: {:background-errors n :write-stopped bool :delayed-write-rate n}
@@ -359,3 +341,27 @@ data and to backup all transactions to. The database directory is configurable v
       (reset! (.db channel) db)
       (swap! (.column-families channel) merge cf-map)))
   channel)
+
+(defn sync-collection!
+  "makes collection [coll-name] in RocksDB equal to [records] (seq of [key value], e.g. memory): deletes the keys that are
+  not in [records], then writes all of them (batched). Non-destructive - the column family is never empty in between, so a
+  crash leaves old and new data, never none. Returns {:written n :deleted n}."
+  [channel coll-name records & [{:keys [batch-size] :or {batch-size 1000}}]]
+  (ensure-open! channel)
+  (let [^RocksDB db @(.db channel)
+        ^ColumnFamilyHandle cf (ensure-cf! channel coll-name)
+        wanted (into #{} (map first) records)
+        stale (with-open [it (.newIterator db cf)]
+                (.seekToFirst it)
+                (loop [acc []]
+                  (if (.isValid it)
+                    (let [k (bytes->key (.key it))]
+                      (.next it)
+                      (recur (if (contains? wanted k) acc (conj acc k))))
+                    acc)))]
+    (doseq [chunk (partition-all batch-size stale)]
+      (with-open [batch (org.rocksdb.WriteBatch.) opts (org.rocksdb.WriteOptions.)]
+        (doseq [k chunk] (.delete batch cf ^bytes (key->bytes k)))
+        (.write db opts batch)))
+    (bulk-put! channel coll-name records {:batch-size batch-size})
+    {:written (count records) :deleted (count stale)}))

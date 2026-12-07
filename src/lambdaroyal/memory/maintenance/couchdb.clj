@@ -93,7 +93,7 @@
           p (when prefix (str prefix "_"))]
       (sort (keep #(cond (nil? p) (when-not (.startsWith (str %) "_") %)
                          (.startsWith (str %) p) (subs % (count p)))
-                  body))))
+                  (remove #(.endsWith (str %) "__probe") body)))))
   (record-count [this coll]
     (let [{:keys [status body]} (req this :get (enc (db-name this coll)))]
       (if (= 200 status) (:doc_count body) 0)))
