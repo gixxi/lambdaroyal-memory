@@ -30,6 +30,8 @@ CLI="java -cp app-standalone.jar clojure.main -m lambdaroyal.memory.maintenance.
 CLI="java -cp app-standalone.jar clojure.main -m lambdaroyal.memory.maintenance.cli --rocksdb /data/rocksdb"
 ```
 
+On JDK 22+, add `--enable-native-access=ALL-UNNAMED` after `java` to silence the native-access warnings of RocksDB.
+
 Instead of `--couchdb`/`--rocksdb`, the env variables `COUCHDB_URL` or `ROCKSDB_PATH` work too, which keeps the password
 out of the shell history and the process list.
 

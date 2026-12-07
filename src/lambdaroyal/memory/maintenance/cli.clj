@@ -58,8 +58,9 @@
 
 (defn- print-change [{:keys [op coll key before after]}]
   (println (format "%s %s %s" (name op) coll (pr-str key)))
-  (println "  before:" (if before (string/trim (show before)) "-"))
-  (println "  after: " (if after (string/trim (show after)) "-")))
+  (let [indent #(string/replace (string/trim (show %)) "\n" "\n          ")]
+    (println "  before:" (if before (indent before) "-"))
+    (println "  after: " (if after (indent after) "-"))))
 
 (defn- confirmed? [options question]
   (or (:yes options)
