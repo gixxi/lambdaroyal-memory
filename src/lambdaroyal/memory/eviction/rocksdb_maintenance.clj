@@ -92,7 +92,7 @@ Typical workflow:
   "Returns a seq of collection name strings present in the database.
    Excludes the 'default' column family."
   [{:keys [cf-handles]}]
-  (remove #{"default"} (keys @cf-handles)))
+  (remove #{"default" "__probe"} (keys @cf-handles)))
 
 (defn count-records
   "Returns the number of records in a collection"
