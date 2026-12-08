@@ -1,4 +1,4 @@
-# ver 1.6.0-SNAPSHOT - 2026-12-07
+# ver 1.6.0 - 2026-12-08
 
 Maintenance of the persisted data without starting a context, for when the read-in fails (constraint violation on a
 broken record): `lambdaroyal.memory.maintenance` (store protocol, create/put/set/unset/delete, orphans, journal, undo),
