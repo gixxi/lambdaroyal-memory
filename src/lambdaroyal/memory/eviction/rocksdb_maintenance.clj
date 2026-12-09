@@ -10,7 +10,8 @@ Typical workflow:
     lambdaroyal.memory.eviction.rocksdb-maintenance
   (:require [clojure.tools.logging :as log]
             [clojure.edn :as edn]
-            [taoensso.nippy :as nippy])
+            [taoensso.nippy :as nippy]
+            [lambdaroyal.memory.eviction.rocksdb-options :as rocksdb-options])
   (:import [org.rocksdb RocksDB Options DBOptions ColumnFamilyDescriptor
             ColumnFamilyOptions ColumnFamilyHandle RocksIterator]))
 
@@ -47,9 +48,7 @@ Typical workflow:
                          [(ColumnFamilyDescriptor. (RocksDB/DEFAULT_COLUMN_FAMILY) cf-opts)]
                          (mapv #(ColumnFamilyDescriptor. % cf-opts) existing-cfs))
         cf-handles-list (java.util.ArrayList.)
-        db-opts (doto (DBOptions.)
-                  (.setCreateIfMissing true)
-                  (.setCreateMissingColumnFamilies true))
+        db-opts (rocksdb-options/db-options)
         db (RocksDB/open db-opts db-path cf-descriptors cf-handles-list)
         cf-names (if (empty? existing-cfs)
                    ["default"]
