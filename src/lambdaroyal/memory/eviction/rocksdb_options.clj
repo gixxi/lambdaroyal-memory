@@ -2,6 +2,9 @@
     lambdaroyal.memory.eviction.rocksdb-options
   (:import [org.rocksdb DBOptions]))
 
+(defn- size-property [k default]
+  (or (some-> (System/getProperty k) not-empty Long/parseLong) default))
+
 (def default-max-total-wal-size
   "Cap of all WAL files together, in bytes: 1 GiB.
 
@@ -16,8 +19,21 @@
 (defn max-total-wal-size
   "the WAL cap in bytes: system property rocksdb.max-total-wal-size, else default-max-total-wal-size"
   []
-  (or (some-> (System/getProperty "rocksdb.max-total-wal-size") not-empty Long/parseLong)
-      default-max-total-wal-size))
+  (size-property "rocksdb.max-total-wal-size" default-max-total-wal-size))
+
+(def default-db-write-buffer-size
+  "Cap of the memtables of all column families together, in bytes: 512 MiB.
+
+  Memtables live in native memory, outside the JVM heap (-Xmx does not limit them). Each column family (one per collection)
+  may hold up to 2 memtables of 64 MB: ~22 GB with 174 collections, against a container limit of Xmx + 2 GB. Past the cap,
+  RocksDB flushes the largest memtable. 512 MiB stays well inside that headroom; most collections are small, so flushes it
+  forces are rare."
+  (* 512 1024 1024))
+
+(defn db-write-buffer-size
+  "the memtable cap in bytes: system property rocksdb.db-write-buffer-size, else default-db-write-buffer-size"
+  []
+  (size-property "rocksdb.db-write-buffer-size" default-db-write-buffer-size))
 
 (defn db-options
   "DBOptions for opening a database with all its column families. The caller closes them after closing the database."
@@ -25,4 +41,5 @@
   (doto (DBOptions.)
     (.setCreateIfMissing true)
     (.setCreateMissingColumnFamilies true)
-    (.setMaxTotalWalSize (max-total-wal-size))))
+    (.setMaxTotalWalSize (max-total-wal-size))
+    (.setDbWriteBufferSize (db-write-buffer-size))))
