@@ -1,3 +1,14 @@
+# ver 1.6.1 - 2026-12-10
+
+RocksDB: shared database options for the eviction channel and the maintenance store (`eviction.rocksdb-options/db-options`),
+with two caps over all column families (one per collection):
+- all WAL files together: 1 GiB (`max_total_wal_size`, system property `rocksdb.max-total-wal-size`). One WAL holds the
+  writes of every collection; a rarely written one kept old WAL files alive - RocksDB's default cap is ~89 GB at 174
+  collections. Past the cap the column families holding the oldest WAL are flushed.
+- all memtables together: 512 MiB (`db_write_buffer_size`, system property `rocksdb.db-write-buffer-size`). Memtables are
+  native memory outside the heap: up to 2 x 64 MB per collection, ~22 GB at 174 collections, against a container limit of
+  Xmx + 2 GB. Past the cap the largest memtable is flushed.
+
 # ver 1.6.0 - 2026-12-08
 
 Maintenance of the persisted data without starting a context, for when the read-in fails (constraint violation on a
